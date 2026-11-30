@@ -3,6 +3,7 @@ const Meetup = require('../models/Meetup');
 const MeetupRSVP = require('../models/MeetupRSVP');
 const User = require('../models/User');
 const notificationService = require('../services/notification.service');
+const { sendLinksDeadlineReminders } = require('../services/meetupNotify.service');
 
 // ═══════════════════════════════════════════
 // HELPER: Get RSVP'd members with preferences
@@ -147,6 +148,11 @@ const startMeetupReminderJob = () => {
     '*/30 * * * *',
     async () => {
       await sendUrgentReminders();
+      try {
+        await sendLinksDeadlineReminders();
+      } catch (err) {
+        console.error('Links deadline reminder error:', err.message);
+      }
     },
     { timezone: 'Asia/Kolkata' }
   );

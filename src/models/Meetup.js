@@ -114,6 +114,19 @@ const MeetupSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
+  // Deadline reminder kis deadline ke liye bhej diya (dobara na bheje)
+  links_reminder_sent_for: {
+    type: Date,
+    default: null,
+  },
+
+  // ═══════════════════════════════════════════
+  // QR ATTENDANCE (Admin ON/OFF)
+  // ═══════════════════════════════════════════
+  qr_enabled: {
+    type: Boolean,
+    default: false,
+  },
 
   // Stats
   total_rsvps: {

@@ -100,6 +100,13 @@ const UserSchema = new mongoose.Schema({
   // ═══════════════════════════════════════════
   // ADMIN ROLE BADGES (Staff/Team)
   // ═══════════════════════════════════════════
+  meetup_badges: [{
+    code: { type: String, required: true },
+    title: { type: String, default: '' },
+    emoji: { type: String, default: '' },
+    meetup_count: { type: Number, default: 0 },
+    earned_at: { type: Date, default: Date.now },
+  }],
   admin_badges: [
     {
       code: {

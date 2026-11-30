@@ -4,6 +4,8 @@ const MeetupAttendance = require('../models/MeetupAttendance');
 const MemberProfile = require('../models/MemberProfile');
 const User = require('../models/User');
 const { syncMeetupStatuses } = require('../utils/meetupStatus');
+const { addMeetupScore, checkMeetupBadges } = require('../services/meetupPoints.service');
+const { verifyToken } = require('../services/meetupQr.service');
 
 // ═══════════════════════════════════════════
 // HELPER: Distance calculate (Haversine formula)
@@ -115,6 +117,7 @@ const getMeetups = async (req, res) => {
         total_rsvps: m.total_rsvps,
         total_attended: m.total_attended,
         location_locked: m.location_locked,
+        qr_enabled: m.qr_enabled,
         my_rsvp: myRsvp
           ? {
               status: myRsvp.rsvp_status,
@@ -182,6 +185,7 @@ const getMeetupDetail = async (req, res) => {
         total_rsvps: meetup.total_rsvps,
         total_attended: meetup.total_attended,
         location_locked: meetup.location_locked,
+        qr_enabled: meetup.qr_enabled,
         location_lat: meetup.location_lat,
         location_lng: meetup.location_lng,
         location_radius_meters: meetup.location_radius_meters,
@@ -564,6 +568,7 @@ const selfCheckIn = async (req, res) => {
       attendance.distance_from_venue_meters = Math.round(distance);
       attendance.check_in_at = new Date();
       attendance.points_awarded = physicalPoints;
+      attendance.score_credited = true;
       await attendance.save();
     } else {
       attendance = await MeetupAttendance.create({
@@ -575,10 +580,15 @@ const selfCheckIn = async (req, res) => {
         distance_from_venue_meters: Math.round(distance),
         check_in_at: new Date(),
         points_awarded: physicalPoints,
+        score_credited: true,
       });
     }
 
     await Meetup.findByIdAndUpdate(id, { $inc: { total_attended: 1 } });
+
+    // ✅ FIX: GPS check-in ke points member ke monthly score me jodo
+    await addMeetupScore(req.user._id, physicalPoints);
+    checkMeetupBadges(req.user._id).catch(() => {});
 
     res.json({
       success: true,
@@ -588,6 +598,98 @@ const selfCheckIn = async (req, res) => {
         check_in_method: attendance.check_in_method,
         points_awarded: attendance.points_awarded,
         distance_meters: attendance.distance_from_venue_meters,
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// ═══════════════════════════════════════════
+// POST /api/meetups/:id/qr-check-in
+// QR scan se check-in (sirf jab admin ne QR ON kiya ho)
+// body: { token }  — token = QR ka text ya neeche likha code
+// ═══════════════════════════════════════════
+const qrCheckIn = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const raw = String(req.body?.token || '').trim();
+    if (!raw) {
+      return res.status(400).json({ success: false, error: 'QR code is required' });
+    }
+
+    await syncMeetupStatuses();
+    const meetup = await Meetup.findById(id);
+    if (!meetup) {
+      return res.status(404).json({ success: false, error: 'Meetup not found' });
+    }
+    if (!['PUBLISHED', 'ONGOING'].includes(meetup.status)) {
+      return res.status(400).json({ success: false, error: 'This meetup is over. Check-in is closed.' });
+    }
+    if (!meetup.qr_enabled) {
+      return res.status(403).json({ success: false, error: 'QR check-in is not open right now.' });
+    }
+
+    // Scan hua text: XFC1|<meetupId>|<token>   ya   sirf token (haath se likha code)
+    let token = raw;
+    if (raw.includes('|')) {
+      const [tag, qrMeetupId, t] = raw.split('|');
+      if (tag !== 'XFC1' || String(qrMeetupId) !== String(id)) {
+        return res.status(400).json({ success: false, error: 'This QR is for a different meetup.' });
+      }
+      token = t || '';
+    }
+    token = token.replace(/[\s-]/g, '').toLowerCase();
+
+    if (!verifyToken(id, token)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid or expired QR. Scan the latest QR shown on the admin screen.',
+      });
+    }
+
+    const rsvp = await MeetupRSVP.findOne({ meetup_id: id, member_id: req.user._id });
+    if (!rsvp || rsvp.rsvp_status !== 'INTERESTED') {
+      return res.status(403).json({ success: false, error: 'Register for this meetup first.' });
+    }
+
+    let attendance = await MeetupAttendance.findOne({ meetup_id: id, member_id: req.user._id });
+    if (attendance && attendance.attendance_status === 'PRESENT') {
+      return res.status(400).json({ success: false, error: 'You are already checked in.' });
+    }
+
+    const physicalPoints = (meetup.points * (meetup.attendance_weights?.physical || 50)) / 100;
+
+    if (attendance) {
+      attendance.attendance_status = 'PRESENT';
+      attendance.check_in_method = 'SELF_QR';
+      attendance.check_in_at = new Date();
+      attendance.points_awarded = physicalPoints;
+      attendance.score_credited = true;
+      await attendance.save();
+    } else {
+      attendance = await MeetupAttendance.create({
+        meetup_id: id,
+        member_id: req.user._id,
+        attendance_status: 'PRESENT',
+        check_in_method: 'SELF_QR',
+        check_in_at: new Date(),
+        points_awarded: physicalPoints,
+        score_credited: true,
+      });
+    }
+
+    await Meetup.findByIdAndUpdate(id, { $inc: { total_attended: 1 } });
+    await addMeetupScore(req.user._id, physicalPoints);
+    checkMeetupBadges(req.user._id).catch(() => {});
+
+    res.json({
+      success: true,
+      message: 'Checked in with QR! ✅',
+      attendance: {
+        status: attendance.attendance_status,
+        check_in_method: attendance.check_in_method,
+        points_awarded: attendance.points_awarded,
       },
     });
   } catch (error) {
@@ -645,5 +747,6 @@ module.exports = {
   submitXLink,
   submitInstagramLink,
   selfCheckIn,
+  qrCheckIn,
   cancelRSVP,
 };

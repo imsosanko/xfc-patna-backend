@@ -16,6 +16,9 @@ const Notification = require('../models/Notification');
 const SpecialActivity = require('../models/SpecialActivity');
 const SpecialSubmission = require('../models/SpecialSubmission');
 const notificationService = require('../services/notification.service');
+const { addMeetupScore, checkMeetupBadges } = require('../services/meetupPoints.service');
+const { buildPayload, secondsLeft, STEP_SECONDS } = require('../services/meetupQr.service');
+const { notifyAttendanceOpen, notifyQrOpen } = require('../services/meetupNotify.service');
 const { generateMeetupAttendancePDF, generateMeetupRegistrationPDF } = require('../services/pdf.service');
 const {
   formatDateIST,
@@ -2119,6 +2122,15 @@ const getMeetupRSVPs = async (req, res) => {
       .populate('member_id', 'first_name last_name telegram_username profile_photo_url')
       .lean();
 
+    // Manual changes ki history ke liye admin ke naam
+    const adminIds = [...new Set(
+      rsvps.flatMap((r) => (r.edit_history || []).map((h) => String(h.edited_by || '')).filter(Boolean))
+    )];
+    const adminDocs = adminIds.length
+      ? await Admin.find({ _id: { $in: adminIds } }).select('name').lean()
+      : [];
+    const adminNames = Object.fromEntries(adminDocs.map((a) => [String(a._id), a.name]));
+
     const enriched = await Promise.all(
       rsvps.map(async (r) => {
         const profile = await MemberProfile.findOne({ user_id: r.member_id });
@@ -2153,6 +2165,18 @@ const getMeetupRSVPs = async (req, res) => {
           instagram_rejection_reason: r.instagram_rejection_reason || '',
           points_awarded: r.points_awarded,
           created_at: r.createdAt,
+          history: (r.edit_history || [])
+            .slice(-10)
+            .reverse()
+            .map((h) => ({
+              at: h.edited_at,
+              by: adminNames[String(h.edited_by || '')] || 'Admin',
+              note: h.note || '',
+              item: h.changes?.item || '',
+              from: h.changes?.from || '',
+              to: h.changes?.status || '',
+              points_delta: h.changes?.points_delta || 0,
+            })),
         };
       })
     );
@@ -2167,6 +2191,7 @@ const getMeetupRSVPs = async (req, res) => {
         points: meetup.points,
         status: meetup.status,
         location_locked: meetup.location_locked,
+        qr_enabled: meetup.qr_enabled,
         end_time: meetup.end_time,
         submission_deadline: meetup.submission_deadline,
         attendance_weights: meetup.attendance_weights,
@@ -2228,6 +2253,8 @@ const lockLocation = async (req, res) => {
       target_id: id,
       new_value: { latitude: lat, longitude: lng, radius_meters: meetup.location_radius_meters, accuracy_meters: meetup.location_accuracy_meters, submission_deadline: meetup.submission_deadline },
     });
+
+    notifyAttendanceOpen(meetup).catch((e) => console.error('notifyAttendanceOpen:', e.message));
 
     res.json({
       success: true,
@@ -2330,6 +2357,7 @@ const checkInMember = async (req, res) => {
       attendance.admin_note = note || '';
       attendance.points_awarded = physicalPoints;
       attendance.check_in_at = new Date();
+      attendance.score_credited = true;
       await attendance.save();
     } else {
       attendance = await MeetupAttendance.create({
@@ -2343,6 +2371,7 @@ const checkInMember = async (req, res) => {
         admin_note: note || '',
         points_awarded: physicalPoints,
         check_in_at: new Date(),
+        score_credited: true,
       });
     }
 
@@ -2365,6 +2394,7 @@ const checkInMember = async (req, res) => {
     score.total_points += physicalPoints;
     score.meetup_points = (score.meetup_points || 0) + physicalPoints;
     await score.save();
+    checkMeetupBadges(member._id).catch(() => {});
 
     rsvp.checked_in_at = new Date();
     rsvp.checked_in_by = req.admin._id;
@@ -2658,36 +2688,210 @@ const editMemberRSVP = async (req, res) => {
 };
 
 // ═══════════════════════════════════════════
-// HELPER: Meetup points ko member ke monthly score me add/minus karo
-// ═══════════════════════════════════════════
-const adjustMeetupScore = async (memberId, delta) => {
-  if (!delta) return;
-  const month = formatDateIST().substring(0, 7);
-  let score = await MonthlyScore.findOne({ member_id: memberId, month });
-  if (!score) {
-    score = await MonthlyScore.create({
-      member_id: memberId,
-      month,
-      total_points: 0,
-      regular_points: 0,
-      special_points: 0,
-      meetup_points: 0,
-      manual_adjustments: 0,
-    });
-  }
-  score.total_points = Math.max(0, (score.total_points || 0) + delta);
-  score.meetup_points = Math.max(0, (score.meetup_points || 0) + delta);
-  await score.save();
-};
-
-// ═══════════════════════════════════════════
 // MEETUPS: ADMIN MANUAL OVERRIDE (Physical / X / Instagram)
-// PATCH /admin/meetups/:id/rsvps/:rsvp_id/manual
-// body: { item: 'physical' | 'x' | 'instagram', status, link?, post_type?, reason?, note? }
+// Ek hi logic: single, bulk aur Xiaomi-ID wale sab yahi use karte hain
 //   physical  -> status: PRESENT | ABSENT
 //   x/insta   -> status: APPROVED | PENDING | REJECTED | NOT_SUBMITTED
-// Points automatic: approve par add, approve hatane par minus (double points nahi)
+// Points automatic: approve/present par add, hatane par minus (double nahi)
 // ═══════════════════════════════════════════
+class ManualError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const applyManualItem = async ({ meetup, rsvp, item, status, link, post_type, reason, note, adminId }) => {
+  const meetupId = meetup._id;
+  const weights = meetup.attendance_weights || {};
+  const pct =
+    item === 'physical' ? (weights.physical || 50)
+    : item === 'x' ? (weights.x_link || 25)
+    : (weights.instagram || 25);
+  const itemPoints = (meetup.points * pct) / 100;
+
+  let delta = 0;
+  let from = '';
+  let message = '';
+  const changes = { item, status };
+
+  // ───────────── PHYSICAL ─────────────
+  if (item === 'physical') {
+    if (!['PRESENT', 'ABSENT'].includes(status)) {
+      throw new ManualError('Status must be PRESENT or ABSENT');
+    }
+
+    let attendance = await MeetupAttendance.findOne({ meetup_id: meetupId, member_id: rsvp.member_id });
+    from = attendance?.attendance_status || 'PENDING';
+
+    if (status === 'PRESENT') {
+      if (rsvp.rsvp_status === 'NOT_GOING') {
+        throw new ManualError('Member is marked Not Going. Change registration status first.');
+      }
+      if (attendance && attendance.attendance_status === 'PRESENT') {
+        throw new ManualError('Already marked present');
+      }
+
+      if (attendance) {
+        attendance.attendance_status = 'PRESENT';
+        attendance.check_in_method = 'ADMIN_MANUAL';
+        attendance.marked_by_admin = true;
+        attendance.marked_by = adminId;
+        attendance.marked_at = new Date();
+        attendance.admin_note = note || '';
+        attendance.points_awarded = itemPoints;
+        attendance.check_in_at = new Date();
+        attendance.score_credited = true;
+        await attendance.save();
+      } else {
+        attendance = await MeetupAttendance.create({
+          meetup_id: meetupId,
+          member_id: rsvp.member_id,
+          attendance_status: 'PRESENT',
+          check_in_method: 'ADMIN_MANUAL',
+          marked_by_admin: true,
+          marked_by: adminId,
+          marked_at: new Date(),
+          admin_note: note || '',
+          points_awarded: itemPoints,
+          check_in_at: new Date(),
+          score_credited: true,
+        });
+      }
+      await Meetup.findByIdAndUpdate(meetupId, { $inc: { total_attended: 1 } });
+      delta = itemPoints;
+      message = `Marked present (+${itemPoints} pts)`;
+    } else {
+      if (!attendance || attendance.attendance_status !== 'PRESENT') {
+        throw new ManualError('Member is not marked present');
+      }
+      // Sirf wahi points kaato jo score me jude the
+      const credited = attendance.score_credited === true || attendance.check_in_method === 'ADMIN_MANUAL';
+      const oldPoints = credited ? (attendance.points_awarded || 0) : 0;
+      attendance.attendance_status = 'ABSENT';
+      attendance.marked_by_admin = true;
+      attendance.marked_by = adminId;
+      attendance.marked_at = new Date();
+      attendance.admin_note = note || '';
+      attendance.points_awarded = 0;
+      attendance.score_credited = false;
+      await attendance.save();
+      await Meetup.updateOne({ _id: meetupId, total_attended: { $gt: 0 } }, { $inc: { total_attended: -1 } });
+      delta = -oldPoints;
+      message = `Marked absent (-${oldPoints} pts)`;
+    }
+  }
+
+  // ───────────── X / INSTAGRAM ─────────────
+  else {
+    if (!['APPROVED', 'PENDING', 'REJECTED', 'NOT_SUBMITTED'].includes(status)) {
+      throw new ManualError('Invalid status');
+    }
+
+    const F = {
+      link: `${item}_link`,
+      type: `${item}_post_type`,
+      status: `${item}_status`,
+      submitted: `${item}_submitted_at`,
+      reviewedAt: `${item}_reviewed_at`,
+      reviewedBy: `${item}_reviewed_by`,
+      reason: `${item}_rejection_reason`,
+    };
+    from = rsvp[F.status] || 'NOT_SUBMITTED';
+
+    const newLink = typeof link === 'string' ? link.trim() : '';
+    if (newLink) {
+      const linkOk = item === 'x'
+        ? /^https?:\/\/(www\.)?(twitter\.com|x\.com)\/.+/i.test(newLink)
+        : /^https?:\/\/(www\.)?instagram\.com\/.+/i.test(newLink);
+      if (!linkOk) {
+        throw new ManualError(item === 'x' ? 'Invalid X/Twitter URL' : 'Invalid Instagram URL');
+      }
+    }
+
+    const allowedTypes = item === 'x' ? ['POST', 'QUOTE_POST', 'THREAD_POST'] : ['STORY', 'POST', 'REEL'];
+    if (post_type && !allowedTypes.includes(post_type)) {
+      throw new ManualError('Invalid post type');
+    }
+    if (status === 'PENDING' && !newLink && !rsvp[F.link]) {
+      throw new ManualError('Link is required for Pending status');
+    }
+
+    if (status === 'NOT_SUBMITTED') {
+      rsvp[F.link] = '';
+      rsvp[F.type] = '';
+      rsvp[F.submitted] = null;
+      rsvp[F.reviewedAt] = null;
+      rsvp[F.reviewedBy] = null;
+      rsvp[F.reason] = '';
+    } else {
+      if (newLink) rsvp[F.link] = newLink;
+      if (post_type) rsvp[F.type] = post_type;
+      if (!rsvp[F.submitted]) rsvp[F.submitted] = new Date();
+
+      if (status === 'PENDING') {
+        rsvp[F.reviewedAt] = null;
+        rsvp[F.reviewedBy] = null;
+        rsvp[F.reason] = '';
+      } else if (status === 'APPROVED') {
+        rsvp[F.reviewedAt] = new Date();
+        rsvp[F.reviewedBy] = adminId;
+        rsvp[F.reason] = '';
+      } else if (status === 'REJECTED') {
+        rsvp[F.reviewedAt] = new Date();
+        rsvp[F.reviewedBy] = adminId;
+        rsvp[F.reason] = reason || 'Rejected by admin';
+      }
+    }
+
+    rsvp[F.status] = status;
+
+    const wasApproved = from === 'APPROVED';
+    const nowApproved = status === 'APPROVED';
+    if (!wasApproved && nowApproved) delta = itemPoints;
+    else if (wasApproved && !nowApproved) delta = -itemPoints;
+
+    const label = item === 'x' ? 'X' : 'Instagram';
+    message = delta > 0
+      ? `${label} approved (+${delta} pts)`
+      : delta < 0
+      ? `${label} changed to ${status.toLowerCase().replace('_', ' ')} (${delta} pts)`
+      : `${label} updated`;
+    changes.link = rsvp[F.link];
+  }
+
+  if (delta) {
+    await addMeetupScore(rsvp.member_id, delta);
+  }
+
+  changes.from = from;
+  changes.points_delta = delta;
+  rsvp.last_edited_by = adminId;
+  rsvp.last_edited_at = new Date();
+  rsvp.edit_history.push({
+    edited_by: adminId,
+    edited_at: new Date(),
+    changes,
+    note: note || `Manual ${item} update`,
+  });
+  await rsvp.save();
+
+  await AuditLog.create({
+    admin_id: adminId,
+    action: `MEETUP_MANUAL_${item.toUpperCase()}`,
+    target_type: 'MEETUP_RSVP',
+    target_id: rsvp._id,
+    new_value: { meetup_id: meetupId, member_id: rsvp.member_id, ...changes },
+  });
+
+  if (item === 'physical' && status === 'PRESENT') {
+    checkMeetupBadges(rsvp.member_id).catch(() => {});
+  }
+
+  return { delta, message, from };
+};
+
+// PATCH /admin/meetups/:id/rsvps/:rsvp_id/manual
 const manualUpdateRSVPItem = async (req, res) => {
   try {
     const { id, rsvp_id } = req.params;
@@ -2701,198 +2905,275 @@ const manualUpdateRSVPItem = async (req, res) => {
     if (!meetup) {
       return res.status(404).json({ success: false, error: 'Meetup not found' });
     }
-
     const rsvp = await MeetupRSVP.findOne({ _id: rsvp_id, meetup_id: id });
     if (!rsvp) {
       return res.status(404).json({ success: false, error: 'Registration not found' });
     }
 
-    const weights = meetup.attendance_weights || {};
-    const pct =
-      item === 'physical' ? (weights.physical || 50)
-      : item === 'x' ? (weights.x_link || 25)
-      : (weights.instagram || 25);
-    const itemPoints = (meetup.points * pct) / 100;
-
-    let delta = 0;
-    let from = '';
-    let message = '';
-    const changes = { item, status };
-
-    // ───────────── PHYSICAL ─────────────
-    if (item === 'physical') {
-      if (!['PRESENT', 'ABSENT'].includes(status)) {
-        return res.status(400).json({ success: false, error: 'Status must be PRESENT or ABSENT' });
-      }
-
-      let attendance = await MeetupAttendance.findOne({ meetup_id: id, member_id: rsvp.member_id });
-      from = attendance?.attendance_status || 'PENDING';
-
-      if (status === 'PRESENT') {
-        if (rsvp.rsvp_status === 'NOT_GOING') {
-          return res.status(400).json({
-            success: false,
-            error: 'Member is marked Not Going. Change registration status first.',
-          });
-        }
-        if (attendance && attendance.attendance_status === 'PRESENT') {
-          return res.status(400).json({ success: false, error: 'Already marked present' });
-        }
-
-        if (attendance) {
-          attendance.attendance_status = 'PRESENT';
-          attendance.check_in_method = 'ADMIN_MANUAL';
-          attendance.marked_by_admin = true;
-          attendance.marked_by = req.admin._id;
-          attendance.marked_at = new Date();
-          attendance.admin_note = note || '';
-          attendance.points_awarded = itemPoints;
-          attendance.check_in_at = new Date();
-          await attendance.save();
-        } else {
-          attendance = await MeetupAttendance.create({
-            meetup_id: id,
-            member_id: rsvp.member_id,
-            attendance_status: 'PRESENT',
-            check_in_method: 'ADMIN_MANUAL',
-            marked_by_admin: true,
-            marked_by: req.admin._id,
-            marked_at: new Date(),
-            admin_note: note || '',
-            points_awarded: itemPoints,
-            check_in_at: new Date(),
-          });
-        }
-        await Meetup.findByIdAndUpdate(id, { $inc: { total_attended: 1 } });
-        delta = itemPoints;
-        message = `Marked present (+${itemPoints} pts)`;
-      } else {
-        if (!attendance || attendance.attendance_status !== 'PRESENT') {
-          return res.status(400).json({ success: false, error: 'Member is not marked present' });
-        }
-        const oldPoints = attendance.points_awarded || 0;
-        attendance.attendance_status = 'ABSENT';
-        attendance.marked_by_admin = true;
-        attendance.marked_by = req.admin._id;
-        attendance.marked_at = new Date();
-        attendance.admin_note = note || '';
-        attendance.points_awarded = 0;
-        await attendance.save();
-        await Meetup.updateOne({ _id: id, total_attended: { $gt: 0 } }, { $inc: { total_attended: -1 } });
-        delta = -oldPoints;
-        message = `Marked absent (-${oldPoints} pts)`;
-      }
-    }
-
-    // ───────────── X / INSTAGRAM ─────────────
-    else {
-      if (!['APPROVED', 'PENDING', 'REJECTED', 'NOT_SUBMITTED'].includes(status)) {
-        return res.status(400).json({ success: false, error: 'Invalid status' });
-      }
-
-      const F = {
-        link: `${item}_link`,
-        type: `${item}_post_type`,
-        status: `${item}_status`,
-        submitted: `${item}_submitted_at`,
-        reviewedAt: `${item}_reviewed_at`,
-        reviewedBy: `${item}_reviewed_by`,
-        reason: `${item}_rejection_reason`,
-      };
-      from = rsvp[F.status] || 'NOT_SUBMITTED';
-
-      const newLink = typeof link === 'string' ? link.trim() : '';
-      if (newLink) {
-        const linkOk = item === 'x'
-          ? /^https?:\/\/(www\.)?(twitter\.com|x\.com)\/.+/i.test(newLink)
-          : /^https?:\/\/(www\.)?instagram\.com\/.+/i.test(newLink);
-        if (!linkOk) {
-          return res.status(400).json({
-            success: false,
-            error: item === 'x' ? 'Invalid X/Twitter URL' : 'Invalid Instagram URL',
-          });
-        }
-      }
-
-      const allowedTypes = item === 'x' ? ['POST', 'QUOTE_POST', 'THREAD_POST'] : ['STORY', 'POST', 'REEL'];
-      if (post_type && !allowedTypes.includes(post_type)) {
-        return res.status(400).json({ success: false, error: 'Invalid post type' });
-      }
-
-      if (status === 'PENDING' && !newLink && !rsvp[F.link]) {
-        return res.status(400).json({ success: false, error: 'Link is required for Pending status' });
-      }
-
-      if (status === 'NOT_SUBMITTED') {
-        rsvp[F.link] = '';
-        rsvp[F.type] = '';
-        rsvp[F.submitted] = null;
-        rsvp[F.reviewedAt] = null;
-        rsvp[F.reviewedBy] = null;
-        rsvp[F.reason] = '';
-      } else {
-        if (newLink) rsvp[F.link] = newLink;
-        if (post_type) rsvp[F.type] = post_type;
-        if (!rsvp[F.submitted]) rsvp[F.submitted] = new Date();
-
-        if (status === 'PENDING') {
-          rsvp[F.reviewedAt] = null;
-          rsvp[F.reviewedBy] = null;
-          rsvp[F.reason] = '';
-        } else if (status === 'APPROVED') {
-          rsvp[F.reviewedAt] = new Date();
-          rsvp[F.reviewedBy] = req.admin._id;
-          rsvp[F.reason] = '';
-        } else if (status === 'REJECTED') {
-          rsvp[F.reviewedAt] = new Date();
-          rsvp[F.reviewedBy] = req.admin._id;
-          rsvp[F.reason] = reason || 'Rejected by admin';
-        }
-      }
-
-      rsvp[F.status] = status;
-
-      const wasApproved = from === 'APPROVED';
-      const nowApproved = status === 'APPROVED';
-      if (!wasApproved && nowApproved) delta = itemPoints;
-      else if (wasApproved && !nowApproved) delta = -itemPoints;
-
-      const label = item === 'x' ? 'X' : 'Instagram';
-      message = delta > 0
-        ? `${label} approved (+${delta} pts)`
-        : delta < 0
-        ? `${label} changed to ${status.toLowerCase().replace('_', ' ')} (${delta} pts)`
-        : `${label} updated`;
-      changes.link = rsvp[F.link];
-    }
-
-    if (delta) {
-      await adjustMeetupScore(rsvp.member_id, delta);
-    }
-
-    changes.from = from;
-    changes.points_delta = delta;
-    rsvp.last_edited_by = req.admin._id;
-    rsvp.last_edited_at = new Date();
-    rsvp.edit_history.push({
-      edited_by: req.admin._id,
-      edited_at: new Date(),
-      changes,
-      note: note || `Manual ${item} update`,
+    const result = await applyManualItem({
+      meetup, rsvp, item, status, link, post_type, reason, note, adminId: req.admin._id,
     });
-    await rsvp.save();
+
+    res.json({ success: true, message: result.message, points_delta: result.delta, item, status });
+  } catch (error) {
+    if (error instanceof ManualError) {
+      return res.status(error.status).json({ success: false, error: error.message });
+    }
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// POST /admin/meetups/:id/bulk-review   body: { item: 'x' | 'instagram' }
+// Us meetup ke saare PENDING X / Instagram links ek saath approve
+const bulkReviewMeetupLinks = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { item } = req.body;
+    if (!['x', 'instagram'].includes(item)) {
+      return res.status(400).json({ success: false, error: 'Invalid item' });
+    }
+
+    const meetup = await Meetup.findById(id);
+    if (!meetup) {
+      return res.status(404).json({ success: false, error: 'Meetup not found' });
+    }
+
+    const rsvps = await MeetupRSVP.find({
+      meetup_id: id,
+      rsvp_status: 'INTERESTED',
+      [`${item}_status`]: 'PENDING',
+    });
+
+    let approved = 0;
+    let failed = 0;
+    let points = 0;
+    for (const rsvp of rsvps) {
+      try {
+        const r = await applyManualItem({
+          meetup, rsvp, item, status: 'APPROVED', note: 'Bulk approve', adminId: req.admin._id,
+        });
+        approved++;
+        points += r.delta;
+      } catch (e) {
+        failed++;
+      }
+    }
+
+    const label = item === 'x' ? 'X' : 'Instagram';
+    res.json({
+      success: true,
+      message: approved
+        ? `${approved} ${label} link${approved > 1 ? 's' : ''} approved (+${points} pts total)`
+        : `No pending ${label} links`,
+      approved,
+      failed,
+      points,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// POST /admin/meetups/:id/bulk-check-in   body: { ids: "123, 456\n789" }  (Xiaomi IDs)
+// Kai logon ki physical attendance ek saath (GPS na chale tab)
+const bulkCheckInMeetup = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const raw = req.body.ids;
+    const list = [...new Set(
+      (Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/))
+        .map((x) => String(x).trim())
+        .filter(Boolean)
+    )].slice(0, 300);
+
+    if (!list.length) {
+      return res.status(400).json({ success: false, error: 'Xiaomi IDs required' });
+    }
+
+    const meetup = await Meetup.findById(id);
+    if (!meetup) {
+      return res.status(404).json({ success: false, error: 'Meetup not found' });
+    }
+
+    const profiles = await MemberProfile.find({ xiaomi_id: { $in: list } }).select('user_id xiaomi_id full_name');
+    const byXiaomi = new Map(profiles.map((p) => [String(p.xiaomi_id), p]));
+
+    const result = { marked: [], already: [], not_found: [], not_registered: [], failed: [] };
+    for (const xid of list) {
+      const profile = byXiaomi.get(xid);
+      if (!profile) {
+        result.not_found.push(xid);
+        continue;
+      }
+      const rsvp = await MeetupRSVP.findOne({
+        meetup_id: id,
+        member_id: profile.user_id,
+        rsvp_status: 'INTERESTED',
+      });
+      if (!rsvp) {
+        result.not_registered.push(`${xid} (${profile.full_name || ''})`);
+        continue;
+      }
+      try {
+        await applyManualItem({
+          meetup, rsvp, item: 'physical', status: 'PRESENT', note: 'Bulk check-in', adminId: req.admin._id,
+        });
+        result.marked.push(`${xid} (${profile.full_name || ''})`);
+      } catch (e) {
+        if (e instanceof ManualError && e.message === 'Already marked present') {
+          result.already.push(`${xid} (${profile.full_name || ''})`);
+        } else {
+          result.failed.push(`${xid}: ${e.message}`);
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      message: `${result.marked.length} marked present`,
+      ...result,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// PATCH /admin/meetups/:id/qr   body: { enabled: true|false }
+const toggleMeetupQr = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { enabled } = req.body;
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'enabled must be true or false' });
+    }
+
+    const meetup = await Meetup.findById(id);
+    if (!meetup) {
+      return res.status(404).json({ success: false, error: 'Meetup not found' });
+    }
+    if (enabled && !['PUBLISHED', 'ONGOING'].includes(meetup.status)) {
+      return res.status(400).json({
+        success: false,
+        error: 'QR can be turned ON only for a Published or Ongoing meetup',
+      });
+    }
+
+    const was = !!meetup.qr_enabled;
+    meetup.qr_enabled = enabled;
+    await meetup.save();
 
     await AuditLog.create({
       admin_id: req.admin._id,
-      action: `MEETUP_MANUAL_${item.toUpperCase()}`,
-      target_type: 'MEETUP_RSVP',
-      target_id: rsvp._id,
-      new_value: { meetup_id: id, member_id: rsvp.member_id, ...changes },
+      action: enabled ? 'MEETUP_QR_ON' : 'MEETUP_QR_OFF',
+      target_type: 'MEETUP',
+      target_id: id,
     });
 
-    res.json({ success: true, message, points_delta: delta, item, status });
+    if (enabled && !was) {
+      notifyQrOpen(meetup).catch((e) => console.error('notifyQrOpen:', e.message));
+    }
+
+    res.json({
+      success: true,
+      message: enabled ? 'QR attendance is ON' : 'QR attendance is OFF',
+      qr_enabled: enabled,
+    });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// GET /admin/meetups/:id/qr  — abhi ka rotating QR (sirf admin panel ko)
+const getMeetupQr = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const meetup = await Meetup.findById(id);
+    if (!meetup) {
+      return res.status(404).json({ success: false, error: 'Meetup not found' });
+    }
+    res.set('Cache-Control', 'no-store');
+    if (!meetup.qr_enabled) {
+      return res.json({ success: true, enabled: false });
+    }
+
+    let QRCode;
+    try {
+      QRCode = require('qrcode');
+    } catch (e) {
+      return res.status(500).json({ success: false, error: 'QR library missing on server (npm install qrcode)' });
+    }
+
+    const payload = buildPayload(id);
+    const image = await QRCode.toDataURL(payload, { margin: 1, width: 420, errorCorrectionLevel: 'M' });
+    res.json({
+      success: true,
+      enabled: true,
+      qr: image,
+      code: payload.split('|')[2],
+      expires_in: secondsLeft(),
+      step: STEP_SECONDS,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// POST /admin/meetups-tools/backfill-points
+// Purane GPS check-ins ke jo points score me nahi jude the, unhe ek baar jodo (dobara chalane par double nahi)
+const backfillMeetupPoints = async (req, res) => {
+  try {
+    const pending = await MeetupAttendance.find({
+      attendance_status: 'PRESENT',
+      check_in_method: 'SELF_GPS',
+      score_credited: { $ne: true },
+    });
+
+    let count = 0;
+    let total = 0;
+    const members = new Set();
+    for (const a of pending) {
+      const pts = a.points_awarded || 0;
+      if (pts > 0) {
+        await addMeetupScore(a.member_id, pts, a.check_in_at || a.createdAt || new Date());
+      }
+      a.score_credited = true;
+      await a.save();
+      count++;
+      total += pts;
+      members.add(String(a.member_id));
+    }
+
+    await AuditLog.create({
+      admin_id: req.admin._id,
+      action: 'MEETUP_BACKFILL_POINTS',
+      target_type: 'MEETUP',
+      target_id: 'ALL',
+      new_value: { count, total_points: total, members: members.size },
+    });
+
+    res.json({
+      success: true,
+      message: count
+        ? `${count} old check-ins credited (${total} pts to ${members.size} members)`
+        : 'Nothing to fix. All check-ins are already credited.',
+      count,
+      total_points: total,
+      members: members.size,
+    });
+
+    // Jawab dene ke baad: sabhi attendees ko unke badges de do (background)
+    try {
+      const everyone = await MeetupAttendance.distinct('member_id', { attendance_status: 'PRESENT' });
+      for (const m of everyone) {
+        await checkMeetupBadges(m);
+      }
+    } catch (e) {
+      console.error('backfill badges error:', e.message);
+    }
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: error.message });
+    }
   }
 };
 
@@ -4350,6 +4631,11 @@ module.exports = {
   getBroadcastTemplates,
   deleteMeetupRSVP,
   manualUpdateRSVPItem,
+  bulkReviewMeetupLinks,
+  bulkCheckInMeetup,
+  toggleMeetupQr,
+  getMeetupQr,
+  backfillMeetupPoints,
   downloadMeetupRegistrationPDF,
   getDailyActivitySettings,
   updateDailyActivitySettings,

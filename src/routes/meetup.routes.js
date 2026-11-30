@@ -8,6 +8,7 @@ const {
   submitXLink,
   submitInstagramLink,
   selfCheckIn,
+  qrCheckIn,
   cancelRSVP,
 } = require('../controllers/meetup.controller');
 
@@ -51,5 +52,8 @@ router.post('/:id/instagram-link', protect, submitInstagramLink);
 
 // POST /api/meetups/:id/check-in — Member GPS check-in
 router.post('/:id/check-in', protect, selfCheckIn);
+
+// POST /api/meetups/:id/qr-check-in — Member QR check-in (admin QR ON ho tab)
+router.post('/:id/qr-check-in', protect, qrCheckIn);
 
 module.exports = router;
