@@ -583,7 +583,12 @@ const editMemberSubmission = async (req, res) => {
 // ═══════════════════════════════════════════
 const getMemberSpecialActivities = async (req, res) => {
   try {
-    const activities = await SpecialActivity.find({ status: { $in: ['OPEN', 'PAUSED', 'CLOSED', 'LOCKED'] } })
+    const includeClosed = req.query.include_closed === 'true';
+      const statusList = includeClosed
+      ? ['OPEN', 'PAUSED', 'CLOSED', 'LOCKED']
+      : ['OPEN', 'PAUSED'];
+
+const activities = await SpecialActivity.find({ status: { $in: statusList } })
       .sort({ createdAt: -1 })
       .select('-created_by')
       .populate('linked_meetup_id', 'title date venue banner_url status');
