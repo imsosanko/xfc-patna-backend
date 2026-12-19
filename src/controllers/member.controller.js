@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Admin = require('../models/Admin');
 const Activity = require('../models/Activity');
 const { formatDateIST } = require('../services/points.service');
+const { buildPointsLedger } = require('../services/pointsLedger.service');
 
 /**
  * GET /api/member/profile
@@ -103,6 +104,23 @@ const createOrUpdateProfile = async (req, res) => {
     if (error.code === 11000) {
       return res.status(409).json({ success: false, error: 'Xiaomi ID already registered by another member' });
     }
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// ═══════════════════════════════════════════
+// GET /api/member/points-ledger?month=2026-12
+// Member ka apna date-wise points history (sirf khud ka)
+// ═══════════════════════════════════════════
+const getPointsLedger = async (req, res) => {
+  try {
+    const current = formatDateIST().substring(0, 7);
+    const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : current;
+    const ledger = await buildPointsLedger(req.user._id, month);
+    // 'difference' sirf admin ke liye hai
+    const { difference, score_total, ...safe } = ledger;
+    res.json({ success: true, ...safe, total: score_total });
+  } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
 };
@@ -358,6 +376,7 @@ module.exports = {
   getProfile,
   createOrUpdateProfile,
   getPointsBreakdown,
+  getPointsLedger,
   getDashboard,
   getNotificationPreferences,
   updateNotificationPreferences,

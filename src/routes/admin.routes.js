@@ -67,6 +67,7 @@ const {
   // ✅ NEW
   deleteMeetupRSVP,
   manualUpdateRSVPItem,
+  getMemberPointsLedger,
   bulkReviewMeetupLinks,
   bulkCheckInMeetup,
   toggleMeetupQr,
@@ -119,6 +120,7 @@ router.post('/members/bulk-adjust-points', adminProtect, bulkAdjustMemberPoints)
 router.patch('/members/:id/status', adminProtect, updateMemberStatus);
 router.post('/members/:id/adjust-points', adminProtect, adjustMemberPoints);
 router.get('/members/:id/points-breakdown', adminProtect, getMemberPointsBreakdown);
+router.get('/members/:id/points-ledger', adminProtect, getMemberPointsLedger);
 
 // ═══════════════════════════════════════════
 // MEMBER DETAIL

@@ -328,4 +328,4 @@ const startMidnightJob = () => {
   console.log('✅ Midnight cron job scheduled (12:00 AM Asia/Kolkata)');
 };
 
-module.exports = { startMidnightJob, processDay };
+module.exports = { startMidnightJob, processDay, calculateDailyPoints };

@@ -17,6 +17,7 @@ const SpecialActivity = require('../models/SpecialActivity');
 const SpecialSubmission = require('../models/SpecialSubmission');
 const notificationService = require('../services/notification.service');
 const { addMeetupScore, checkMeetupBadges } = require('../services/meetupPoints.service');
+const { buildPointsLedger } = require('../services/pointsLedger.service');
 const { buildPayload, secondsLeft, STEP_SECONDS } = require('../services/meetupQr.service');
 const { notifyAttendanceOpen, notifyQrOpen } = require('../services/meetupNotify.service');
 const { generateMeetupAttendancePDF, generateMeetupRegistrationPDF } = require('../services/pdf.service');
@@ -3178,6 +3179,23 @@ const backfillMeetupPoints = async (req, res) => {
 };
 
 // ═══════════════════════════════════════════
+// GET /admin/members/:id/points-ledger?month=2026-12
+// Admin kisi bhi member ka date-wise points history dekh sakta hai
+// ═══════════════════════════════════════════
+const getMemberPointsLedger = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const current = formatDateIST().substring(0, 7);
+    const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : current;
+    const ledger = await buildPointsLedger(id, month);
+    const { score_total, ...rest } = ledger;
+    res.json({ success: true, ...rest, total: score_total });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// ═══════════════════════════════════════════
 // MEETUPS: DOWNLOAD ATTENDANCE PDF
 // ═══════════════════════════════════════════
 const downloadMeetupAttendancePDF = async (req, res) => {
@@ -4631,6 +4649,7 @@ module.exports = {
   getBroadcastTemplates,
   deleteMeetupRSVP,
   manualUpdateRSVPItem,
+  getMemberPointsLedger,
   bulkReviewMeetupLinks,
   bulkCheckInMeetup,
   toggleMeetupQr,

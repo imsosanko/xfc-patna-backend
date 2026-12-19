@@ -5,6 +5,7 @@ const {
   getProfile,
   createOrUpdateProfile,
   getPointsBreakdown,
+  getPointsLedger,
   getDashboard, // ✅ NEW
   getNotificationPreferences,
   updateNotificationPreferences,
@@ -36,6 +37,7 @@ router.get('/dashboard', protect, getDashboard);
 // POINTS
 // ═══════════════════════════════════════════
 router.get('/points-breakdown', protect, getPointsBreakdown);
+router.get('/points-ledger', protect, getPointsLedger);
 
 // ═══════════════════════════════════════════
 // NOTIFICATION PREFERENCES
