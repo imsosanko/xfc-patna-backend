@@ -3,7 +3,9 @@ const MonthlyScore = require('../models/MonthlyScore');
 const User = require('../models/User');
 const Admin = require('../models/Admin');
 const Activity = require('../models/Activity');
-const { formatDateIST } = require('../services/points.service');
+const { formatDateIST, STREAK_MILESTONES } = require('../services/points.service');
+const { MEETUP_BADGES } = require('../services/meetupPoints.service');
+const MeetupAttendance = require('../models/MeetupAttendance');
 const { buildPointsLedger } = require('../services/pointsLedger.service');
 
 /**
@@ -110,14 +112,14 @@ const createOrUpdateProfile = async (req, res) => {
 
 // ═══════════════════════════════════════════
 // GET /api/member/points-ledger?month=2026-12
-// Member ka apna date-wise points history (sirf khud ka)
+// A member's own date-wise points history (own data only)
 // ═══════════════════════════════════════════
 const getPointsLedger = async (req, res) => {
   try {
     const current = formatDateIST().substring(0, 7);
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : current;
     const ledger = await buildPointsLedger(req.user._id, month);
-    // 'difference' sirf admin ke liye hai
+    // 'difference' is for admins only
     const { difference, score_total, ...safe } = ledger;
     res.json({ success: true, ...safe, total: score_total });
   } catch (error) {
@@ -202,7 +204,7 @@ const getDashboard = async (req, res) => {
         });
         monthData.rank = rankCount + 1;
       } else {
-        // ✅ FALLBACK: MonthlyScore nahi hai, Activities se calculate
+        // ✅ FALLBACK: no MonthlyScore, calculate from Activities
         const monthActivities = await Activity.find({
           member_id: memberId,
           month: selectedMonth,
@@ -265,7 +267,7 @@ const getDashboard = async (req, res) => {
     overall.rank = myIdx >= 0 ? myIdx + 1 : null;
     overall.total_members = rankAgg.length;
 
-    // ✅ AVAILABLE MONTHS — MonthlyScore + Activity dono se
+    // ✅ AVAILABLE MONTHS — from both MonthlyScore and Activity
     const [scoreMonths, activityMonths] = await Promise.all([
       MonthlyScore.distinct('month', { member_id: memberId }),
       Activity.distinct('month', { member_id: memberId }),
@@ -372,7 +374,69 @@ const updateNotificationPreferences = async (req, res) => {
   }
 };
 
+// ═══════════════════════════════════════════
+// GET /api/member/badges
+// All badges (streak + meetup), which ones are earned, and progress to the locked ones
+// ═══════════════════════════════════════════
+const getBadges = async (req, res) => {
+  try {
+    const memberId = req.user._id;
+    const [user, scores, attended] = await Promise.all([
+      User.findById(memberId).select('badges meetup_badges admin_badges').lean(),
+      MonthlyScore.find({ member_id: memberId }).select('longest_streak').lean(),
+      MeetupAttendance.countDocuments({ member_id: memberId, attendance_status: 'PRESENT' }),
+    ]);
+
+    const longest = (scores || []).reduce((max, s) => Math.max(max, s.longest_streak || 0), 0);
+
+    const streakEarned = new Map((user?.badges || []).map((b) => [b.streak_days, b]));
+    const streakItems = STREAK_MILESTONES.map((m) => {
+      const got = streakEarned.get(m.days);
+      return {
+        code: m.badge,
+        emoji: m.emoji,
+        title: m.title,
+        description: m.description,
+        target: m.days,
+        earned: !!got || longest >= m.days,
+        earned_at: got?.earned_at || null,
+      };
+    });
+
+    const meetupEarned = new Map((user?.meetup_badges || []).map((b) => [b.code, b]));
+    const meetupItems = MEETUP_BADGES.map((b) => {
+      const got = meetupEarned.get(b.code);
+      return {
+        code: b.code,
+        emoji: b.emoji,
+        title: b.title,
+        description: `Attend ${b.count} meetup${b.count > 1 ? 's' : ''}`,
+        target: b.count,
+        earned: !!got || attended >= b.count,
+        earned_at: got?.earned_at || null,
+      };
+    });
+
+    const special = (user?.admin_badges || []).map((b) => ({
+      code: b.code,
+      emoji: b.emoji,
+      title: b.title,
+      earned_at: b.awarded_at || null,
+    }));
+
+    res.json({
+      success: true,
+      streak: { longest, items: streakItems },
+      meetup: { attended, items: meetupItems },
+      special,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
 module.exports = {
+  getBadges,
   getProfile,
   createOrUpdateProfile,
   getPointsBreakdown,

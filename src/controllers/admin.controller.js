@@ -900,7 +900,7 @@ const approveActivity = async (req, res) => {
       dayActivities.length > 0 &&
       dayActivities.every((a) => a.platform === 'Instagram');
 
-    // Agar Instagram-only hai aur admin ne force nahi kiya → warning return
+    // If Instagram-only and the admin did not force it → return a warning
     if (instagram_only && force !== 'true') {
       return res.status(409).json({
         success: false,
@@ -1080,7 +1080,7 @@ const bulkApprove = async (req, res) => {
       if (isInstaOnly) instaOnlyCount++;
     });
 
-    // Agar Instagram-only activities hain aur force nahi → warning
+    // If the activities are Instagram-only and not forced → warning
     if (instaOnlyCount > 0 && force !== true) {
       return res.status(409).json({
         success: false,
@@ -2123,7 +2123,7 @@ const getMeetupRSVPs = async (req, res) => {
       .populate('member_id', 'first_name last_name telegram_username profile_photo_url')
       .lean();
 
-    // Manual changes ki history ke liye admin ke naam
+    // Admin names for the manual-change history
     const adminIds = [...new Set(
       rsvps.flatMap((r) => (r.edit_history || []).map((h) => String(h.edited_by || '')).filter(Boolean))
     )];
@@ -2234,7 +2234,7 @@ const lockLocation = async (req, res) => {
     meetup.location_radius_meters = radius_meters || meetup.location_radius_meters || 100;
     meetup.location_accuracy_meters = typeof accuracy === 'number' ? Math.round(accuracy) : null;
 
-    // X + Instagram links ka deadline (optional)
+    // X + Instagram links deadline (optional)
     if (submission_deadline !== undefined) {
       const dl = submission_deadline ? new Date(submission_deadline) : null;
       if (dl && isNaN(dl.getTime())) {
@@ -2690,10 +2690,10 @@ const editMemberRSVP = async (req, res) => {
 
 // ═══════════════════════════════════════════
 // MEETUPS: ADMIN MANUAL OVERRIDE (Physical / X / Instagram)
-// Ek hi logic: single, bulk aur Xiaomi-ID wale sab yahi use karte hain
+// One shared logic: single, bulk and Xiaomi-ID updates all use this
 //   physical  -> status: PRESENT | ABSENT
 //   x/insta   -> status: APPROVED | PENDING | REJECTED | NOT_SUBMITTED
-// Points automatic: approve/present par add, hatane par minus (double nahi)
+// Points are automatic: added on approve/present, removed when reverted (never counted twice)
 // ═══════════════════════════════════════════
 class ManualError extends Error {
   constructor(message, status = 400) {
@@ -2766,7 +2766,7 @@ const applyManualItem = async ({ meetup, rsvp, item, status, link, post_type, re
       if (!attendance || attendance.attendance_status !== 'PRESENT') {
         throw new ManualError('Member is not marked present');
       }
-      // Sirf wahi points kaato jo score me jude the
+      // Deduct only the points that were actually added to the score
       const credited = attendance.score_credited === true || attendance.check_in_method === 'ADMIN_MANUAL';
       const oldPoints = credited ? (attendance.points_awarded || 0) : 0;
       attendance.attendance_status = 'ABSENT';
@@ -2925,7 +2925,7 @@ const manualUpdateRSVPItem = async (req, res) => {
 };
 
 // POST /admin/meetups/:id/bulk-review   body: { item: 'x' | 'instagram' }
-// Us meetup ke saare PENDING X / Instagram links ek saath approve
+// Approve all PENDING X / Instagram links of this meetup at once
 const bulkReviewMeetupLinks = async (req, res) => {
   try {
     const { id } = req.params;
@@ -2976,7 +2976,7 @@ const bulkReviewMeetupLinks = async (req, res) => {
 };
 
 // POST /admin/meetups/:id/bulk-check-in   body: { ids: "123, 456\n789" }  (Xiaomi IDs)
-// Kai logon ki physical attendance ek saath (GPS na chale tab)
+// Mark physical attendance for many members at once (when GPS does not work)
 const bulkCheckInMeetup = async (req, res) => {
   try {
     const { id } = req.params;
@@ -3084,7 +3084,7 @@ const toggleMeetupQr = async (req, res) => {
   }
 };
 
-// GET /admin/meetups/:id/qr  — abhi ka rotating QR (sirf admin panel ko)
+// GET /admin/meetups/:id/qr  — current rotating QR (admin panel only)
 const getMeetupQr = async (req, res) => {
   try {
     const { id } = req.params;
@@ -3120,7 +3120,7 @@ const getMeetupQr = async (req, res) => {
 };
 
 // POST /admin/meetups-tools/backfill-points
-// Purane GPS check-ins ke jo points score me nahi jude the, unhe ek baar jodo (dobara chalane par double nahi)
+// Old GPS check-ins whose points never reached the score: credit them once (running again will not double count)
 const backfillMeetupPoints = async (req, res) => {
   try {
     const pending = await MeetupAttendance.find({
@@ -3162,7 +3162,7 @@ const backfillMeetupPoints = async (req, res) => {
       members: members.size,
     });
 
-    // Jawab dene ke baad: sabhi attendees ko unke badges de do (background)
+    // After responding: give every attendee their badges (in the background)
     try {
       const everyone = await MeetupAttendance.distinct('member_id', { attendance_status: 'PRESENT' });
       for (const m of everyone) {
@@ -3180,7 +3180,7 @@ const backfillMeetupPoints = async (req, res) => {
 
 // ═══════════════════════════════════════════
 // GET /admin/members/:id/points-ledger?month=2026-12
-// Admin kisi bhi member ka date-wise points history dekh sakta hai
+// An admin can view the date-wise points history of any member
 // ═══════════════════════════════════════════
 const getMemberPointsLedger = async (req, res) => {
   try {
@@ -3190,6 +3190,84 @@ const getMemberPointsLedger = async (req, res) => {
     const ledger = await buildPointsLedger(id, month);
     const { score_total, ...rest } = ledger;
     res.json({ success: true, ...rest, total: score_total });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// GET /admin/approvals/meetup-links
+// One inbox: every pending X / Instagram link across meetups, plus the meetups that are live right now
+const getPendingMeetupLinks = async (req, res) => {
+  try {
+    await syncMeetupStatuses();
+
+    const rsvps = await MeetupRSVP.find({
+      rsvp_status: 'INTERESTED',
+      $or: [{ x_status: 'PENDING' }, { instagram_status: 'PENDING' }],
+    })
+      .sort({ updatedAt: 1 })
+      .limit(300)
+      .lean();
+
+    const meetupIds = [...new Set(rsvps.map((r) => String(r.meetup_id)))];
+    const memberIds = [...new Set(rsvps.map((r) => String(r.member_id)))];
+
+    const [meetups, profiles, live] = await Promise.all([
+      Meetup.find({ _id: { $in: meetupIds } }).select('title points attendance_weights').lean(),
+      MemberProfile.find({ user_id: { $in: memberIds } }).select('user_id full_name xiaomi_id telegram_username').lean(),
+      Meetup.find({ status: 'ONGOING' })
+        .select('title venue date end_time location_locked qr_enabled total_rsvps total_attended')
+        .sort({ date: 1 })
+        .lean(),
+    ]);
+
+    const meetupById = new Map(meetups.map((m) => [String(m._id), m]));
+    const profileById = new Map(profiles.map((p) => [String(p.user_id), p]));
+
+    const items = [];
+    for (const r of rsvps) {
+      const meetup = meetupById.get(String(r.meetup_id));
+      if (!meetup) continue;
+      const profile = profileById.get(String(r.member_id));
+      for (const item of ['x', 'instagram']) {
+        if (r[`${item}_status`] !== 'PENDING') continue;
+        const weight = item === 'x' ? meetup.attendance_weights?.x_link || 25 : meetup.attendance_weights?.instagram || 25;
+        items.push({
+          rsvp_id: r._id,
+          meetup_id: r.meetup_id,
+          meetup_title: meetup.title,
+          member_id: r.member_id,
+          member_name: profile?.full_name || 'Member',
+          xiaomi_id: profile?.xiaomi_id || '',
+          telegram_username: profile?.telegram_username || '',
+          item,
+          link: r[`${item}_link`] || '',
+          post_type: r[`${item}_post_type`] || '',
+          submitted_at: r[`${item}_submitted_at`] || r.updatedAt,
+          points: (meetup.points * weight) / 100,
+        });
+      }
+    }
+    items.sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at));
+
+    res.json({
+      success: true,
+      counts: {
+        x: items.filter((i) => i.item === 'x').length,
+        instagram: items.filter((i) => i.item === 'instagram').length,
+        total: items.length,
+      },
+      items,
+      live: live.map((m) => ({
+        id: m._id,
+        title: m.title,
+        venue: m.venue,
+        location_locked: !!m.location_locked,
+        qr_enabled: !!m.qr_enabled,
+        total_rsvps: m.total_rsvps || 0,
+        total_attended: m.total_attended || 0,
+      })),
+    });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -4649,6 +4727,7 @@ module.exports = {
   getBroadcastTemplates,
   deleteMeetupRSVP,
   manualUpdateRSVPItem,
+  getPendingMeetupLinks,
   getMemberPointsLedger,
   bulkReviewMeetupLinks,
   bulkCheckInMeetup,

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { protect } = require('../middlewares/telegramAuth');
 const {
+  getBadges,
   getProfile,
   createOrUpdateProfile,
   getPointsBreakdown,
@@ -38,6 +39,7 @@ router.get('/dashboard', protect, getDashboard);
 // ═══════════════════════════════════════════
 router.get('/points-breakdown', protect, getPointsBreakdown);
 router.get('/points-ledger', protect, getPointsLedger);
+router.get('/badges', protect, getBadges);
 
 // ═══════════════════════════════════════════
 // NOTIFICATION PREFERENCES

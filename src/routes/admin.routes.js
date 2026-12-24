@@ -67,6 +67,7 @@ const {
   // ✅ NEW
   deleteMeetupRSVP,
   manualUpdateRSVPItem,
+  getPendingMeetupLinks,
   getMemberPointsLedger,
   bulkReviewMeetupLinks,
   bulkCheckInMeetup,
@@ -194,6 +195,7 @@ router.patch('/meetups/:id/rsvps/:rsvp_id/instagram-link/review', adminProtect, 
 router.patch('/meetups/:id/rsvps/:rsvp_id', adminProtect, editMemberRSVP);
 router.patch('/meetups/:id/rsvps/:rsvp_id/manual', adminProtect, manualUpdateRSVPItem);
 router.post('/meetups/:id/bulk-review', adminProtect, bulkReviewMeetupLinks);
+router.get('/approvals/meetup-links', adminProtect, getPendingMeetupLinks);
 router.post('/meetups/:id/bulk-check-in', adminProtect, bulkCheckInMeetup);
 router.patch('/meetups/:id/qr', adminProtect, toggleMeetupQr);
 router.get('/meetups/:id/qr', adminProtect, getMeetupQr);
