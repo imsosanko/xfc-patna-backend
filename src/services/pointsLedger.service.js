@@ -14,7 +14,7 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const dayOf = (d) => formatDateIST(new Date(d));
 const monthOf = (d) => dayOf(d).substring(0, 7);
 
-// Regular points ka rule insaani bhasha me
+// Regular points rule in plain language
 const explainDay = (total, result) => {
   if (!result.valid) {
     return 'All posts were Instagram. At least 1 X or Facebook post is needed, so 0 pts.';
@@ -28,13 +28,13 @@ const platformLabel = (a) =>
   [a.platform, a.activity_type].filter(Boolean).join(' • ') || 'Post';
 
 /**
- * Ek member ka ek mahine ka points ledger.
- * Sab kuch pehle se maujood data se banta hai (koi naya data store nahi).
- * Har entry: time, kya tha, link, kitne points, aur counted hai ya nahi.
+ * One member's points ledger for one month.
+ * Built entirely from existing data (no new data store).
+ * Each entry: time, what it was, link, points, and whether it counted.
  */
 const buildPointsLedger = async (memberId, month) => {
   const entries = []; // { date, time, kind, title, link, points, status, note }
-  const monthEntries = []; // mahine bhar ke (bonus)
+  const monthEntries = []; // month-level entries (bonus)
   const push = (e) => entries.push({ link: '', note: '', status: 'COUNTED', points: 0, ...e });
 
   const score = await MonthlyScore.findOne({ member_id: memberId, month }).lean();
@@ -79,7 +79,7 @@ const buildPointsLedger = async (memberId, month) => {
         kind: 'ACTIVITY',
         title: platformLabel(a),
         link: a.url || '',
-        points: null, // din ke total me gina jaata hai
+        points: null, // counted inside the day total
         status,
         note: 'Counted in the day total',
       });
@@ -189,7 +189,7 @@ const buildPointsLedger = async (memberId, month) => {
     });
   });
 
-  // ───────────── 5) ADMIN KE DIYE POINTS ─────────────
+  // ───────────── 5) POINTS GIVEN BY ADMIN ─────────────
   const adjustLogs = await AuditLog.find({
     action: 'ADJUST_POINTS',
     target_id: String(memberId),
@@ -228,7 +228,7 @@ const buildPointsLedger = async (memberId, month) => {
     });
   });
 
-  // ───────────── Din ke hisaab se jodo ─────────────
+  // ───────────── Group by day ─────────────
   const dayMap = {};
   entries.forEach((e) => {
     (dayMap[e.date] = dayMap[e.date] || []).push(e);
@@ -236,9 +236,9 @@ const buildPointsLedger = async (memberId, month) => {
 
   const isMoney = (e) => e.status === 'COUNTED' && typeof e.points === 'number';
   const days = Object.keys(dayMap)
-    .sort((a, b) => (a < b ? 1 : -1)) // naya din pehle
+    .sort((a, b) => (a < b ? 1 : -1)) // newest day first
     .map((date) => {
-      // Din ka saar (REGULAR_DAY) sabse upar, baaki time ke kram me
+      // Day summary (REGULAR_DAY) on top, the rest in time order
       const list = dayMap[date].sort((a, b) => {
         const ra = a.kind === 'REGULAR_DAY' ? 0 : 1;
         const rb = b.kind === 'REGULAR_DAY' ? 0 : 1;
@@ -251,7 +251,7 @@ const buildPointsLedger = async (memberId, month) => {
       return { date, total, pending, entries: list };
     });
 
-  // Pending wale din ke points (REGULAR_DAY) PENDING status me hain, unhe alag se dikhao
+  // Points of the pending day (REGULAR_DAY) are in PENDING status; show them separately
   const dayPendingTotal = round2(days.reduce((s, d) => s + d.pending, 0));
 
   const sumKind = (kinds) =>

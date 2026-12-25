@@ -18,7 +18,7 @@ const MeetupSchema = new mongoose.Schema({
   date: {
     type: Date,
     required: true,
-    // ❌ index: true hataya (neeche schema.index mein already hai)
+    // ❌ index: true removed (already in schema.index below)
   },
   end_time: {
     type: Date,
@@ -70,7 +70,7 @@ const MeetupSchema = new mongoose.Schema({
   location_locked: {
     type: Boolean,
     default: false,
-    // ❌ index: true hataya (neeche schema.index mein already hai)
+    // ❌ index: true removed (already in schema.index below)
   },
   location_locked_at: {
     type: Date,
@@ -114,7 +114,7 @@ const MeetupSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
-  // Deadline reminder kis deadline ke liye bhej diya (dobara na bheje)
+  // Which deadline the reminder was sent for (so it is not sent again)
   links_reminder_sent_for: {
     type: Date,
     default: null,
@@ -140,7 +140,7 @@ const MeetupSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // ═══════════════════════════════════════════
-// INDEXES (sab yahan ek jagah)
+// INDEXES (all in one place)
 // ═══════════════════════════════════════════
 MeetupSchema.index({ status: 1, date: -1 });
 MeetupSchema.index({ date: 1 });

@@ -12,7 +12,7 @@ const SpecialActivitySchema = new mongoose.Schema({
   // ✅ NEW: Total minimum links required (Mix of any platform)
   min_total_links: { type: Number, default: 1 },
   
-  // Purana array, safety ke liye rakh rahe hain (khali rahega ab)
+  // Old array, kept for safety (will stay empty now)
   requirements: [{
     platform: String,
     activity_type: String,

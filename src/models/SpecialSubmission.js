@@ -77,8 +77,8 @@ const SpecialSubmissionSchema = new mongoose.Schema({
 
   // ═══════════════════════════════════════════
   // SUBMISSION LOCK
-  // Member submit karne ke baad edit nahi kar sakta
-  // Admin/Super Admin edit kar sakta hai
+  // Member cannot edit after submitting
+  // Admin/Super Admin can edit
   // ═══════════════════════════════════════════
   is_locked: {
     type: Boolean,

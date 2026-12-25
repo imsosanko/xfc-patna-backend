@@ -32,8 +32,8 @@ const MeetupRSVPSchema = new mongoose.Schema({
 
   // ═══════════════════════════════════════════
   // RSVP LOCK
-  // Member RSVP ke baad edit nahi kar sakta
-  // Admin/Super Admin edit kar sakta hai
+  // Member cannot edit after RSVP
+  // Admin/Super Admin can edit
   // ═══════════════════════════════════════════
   is_locked: {
     type: Boolean,
@@ -163,7 +163,7 @@ const MeetupRSVPSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
-// Ek member ek meetup ke liye sirf ek RSVP
+// One RSVP per member per meetup
 MeetupRSVPSchema.index({ meetup_id: 1, member_id: 1 }, { unique: true });
 
 // Query indexes

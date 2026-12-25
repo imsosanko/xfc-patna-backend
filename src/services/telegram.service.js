@@ -1,12 +1,12 @@
 const crypto = require('crypto');
 
 /**
- * Telegram WebApp initData ko verify karta hai
- * HMAC-SHA256 algorithm use karta hai
+ * Verifies Telegram WebApp initData
+ * Uses the HMAC-SHA256 algorithm
  * 
- * @param {string} initData - Frontend se aaya initData string
+ * @param {string} initData - initData string received from the frontend
  * @returns {Object} - Verified Telegram user object
- * @throws {Error} - Agar verification fail ho
+ * @throws {Error} - If verification fails
  */
 const verifyTelegramInitData = (initData) => {
   if (!initData) {
@@ -28,7 +28,7 @@ const verifyTelegramInitData = (initData) => {
     .map(([key, value]) => `${key}=${value}`)
     .join('\n');
 
-  // Secret key generate karo
+  // Generate the secret key
   const secretKey = crypto
     .createHmac('sha256', 'WebAppData')
     .update(process.env.TELEGRAM_BOT_TOKEN)
@@ -40,12 +40,12 @@ const verifyTelegramInitData = (initData) => {
     .update(dataCheckString)
     .digest('hex');
 
-  // Hash compare karo
+  // Compare the hash
   if (calculatedHash !== hash) {
     throw new Error('Invalid Telegram authentication');
   }
 
-  // User data parse karo
+  // Parse the user data
   const userData = params.get('user');
   if (!userData) {
     throw new Error('User data missing');
@@ -53,7 +53,7 @@ const verifyTelegramInitData = (initData) => {
   
   const user = JSON.parse(userData);
   
-  // Auth date check — 24 hours se purana nahi hona chahiye
+  // Auth date check — must not be older than 24 hours
   const authDate = parseInt(params.get('auth_date')) * 1000;
   const now = Date.now();
   const oneDayMs = 24 * 60 * 60 * 1000;

@@ -17,21 +17,21 @@ const STREAK_MILESTONES = [
 const MILESTONE_DAYS = STREAK_MILESTONES.map((m) => m.days);
 
 /**
- * Given month mein kitne din hain (28/29/30/31)
+ * Number of days in the given month (28/29/30/31)
  */
 const getDaysInMonth = (year, month) => {
   return new Date(year, month, 0).getDate();
 };
 
 /**
- * Ek din ke kitne points milte hain
+ * Points earned per day
  */
 const calculateDailyPoints = (totalDaysInMonth) => {
   return MONTHLY_TARGET / totalDaysInMonth;
 };
 
 /**
- * Monthly points calculate karo based on active days
+ * Calculate monthly points based on active days
  */
 const calculateMonthlyPoints = (activeDays, totalDaysInMonth) => {
   const dailyPoints = calculateDailyPoints(totalDaysInMonth);
@@ -45,7 +45,7 @@ const calculateMonthlyPoints = (activeDays, totalDaysInMonth) => {
 };
 
 /**
- * Date ko IST mein YYYY-MM-DD format mein
+ * Date in IST, in YYYY-MM-DD format
  */
 const formatDateIST = (date = new Date()) => {
   const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -58,7 +58,7 @@ const formatDateIST = (date = new Date()) => {
 };
 
 /**
- * Kal ki date IST mein
+ * Yesterday's date in IST
  */
 const getYesterdayIST = () => {
   const now = new Date();
@@ -74,7 +74,7 @@ const getCurrentMonth = () => {
 };
 
 /**
- * Given month ke total days
+ * Total days of the given month
  */
 const getDaysInMonthFromString = (monthStr) => {
   const [year, month] = monthStr.split('-').map(Number);
@@ -82,7 +82,7 @@ const getDaysInMonthFromString = (monthStr) => {
 };
 
 /**
- * Streak calculate karo — consecutive days with approved activities
+ * Calculate the streak — consecutive days with approved activities
  */
 const calculateStreak = (dates) => {
   if (!dates || dates.length === 0) {
@@ -138,14 +138,14 @@ const calculateStreak = (dates) => {
 // ═══════════════════════════════════════════
 
 /**
- * Given streak count ke liye exact milestone (agar hai toh)
+ * Exact milestone for the given streak count (if there is one)
  */
 const getStreakMilestone = (streakCount) => {
   return STREAK_MILESTONES.find((m) => m.days === streakCount) || null;
 };
 
 /**
- * Next milestone (streak ke aage)
+ * Next milestone (ahead of the streak)
  */
 const getNextMilestone = (currentStreak) => {
   const next = STREAK_MILESTONES.find((m) => m.days > currentStreak);
@@ -158,7 +158,7 @@ const getNextMilestone = (currentStreak) => {
 };
 
 /**
- * Last achieved milestone (streak ke peeche)
+ * Last achieved milestone (behind the streak)
  */
 const getLastMilestone = (currentStreak) => {
   const achieved = STREAK_MILESTONES.filter((m) => m.days <= currentStreak);
@@ -167,7 +167,7 @@ const getLastMilestone = (currentStreak) => {
 };
 
 /**
- * Saare earned badges (longest streak ke hisaab se)
+ * All earned badges (based on the longest streak)
  */
 const getEarnedMilestones = (longestStreak) => {
   return STREAK_MILESTONES.filter((m) => m.days <= longestStreak);

@@ -28,7 +28,7 @@ const telegramAuth = async (req, res) => {
       });
     }
 
-    // Telegram initData verify karo
+    // Verify Telegram initData
     const tgUser = verifyTelegramInitData(initData);
     
     console.log('✅ Telegram user verified:', {
@@ -37,7 +37,7 @@ const telegramAuth = async (req, res) => {
       first_name: tgUser.first_name,
     });
 
-    // User find karo ya banao
+    // Find or create the user
     let user = await User.findOne({ telegram_id: tgUser.id.toString() });
     
     if (!user) {
@@ -71,7 +71,7 @@ const telegramAuth = async (req, res) => {
     // Profile complete check
     const profile = await MemberProfile.findOne({ user_id: user._id });
 
-    // JWT token generate karo
+    // Generate the JWT token
     const token = jwt.sign(
       { id: user._id, role: user.role },
       process.env.JWT_SECRET,

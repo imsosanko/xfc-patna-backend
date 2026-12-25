@@ -74,7 +74,7 @@ const getMeetups = async (req, res) => {
 
     if (status === 'upcoming') {
       query = { status: 'PUBLISHED' };
-      sortOrder = 1; // sabse nazdiki meetup pehle
+      sortOrder = 1; // nearest meetup first
     } else if (status === 'ongoing') {
       query = { status: 'ONGOING' };
     } else if (status === 'past') {
@@ -586,7 +586,7 @@ const selfCheckIn = async (req, res) => {
 
     await Meetup.findByIdAndUpdate(id, { $inc: { total_attended: 1 } });
 
-    // ✅ FIX: GPS check-in ke points member ke monthly score me jodo
+    // ✅ FIX: add the GPS check-in points to the member's monthly score
     await addMeetupScore(req.user._id, physicalPoints);
     checkMeetupBadges(req.user._id).catch(() => {});
 
@@ -607,8 +607,8 @@ const selfCheckIn = async (req, res) => {
 
 // ═══════════════════════════════════════════
 // POST /api/meetups/:id/qr-check-in
-// QR scan se check-in (sirf jab admin ne QR ON kiya ho)
-// body: { token }  — token = QR ka text ya neeche likha code
+// Check-in by QR scan (only when the admin has turned QR ON)
+// body: { token }  — token = the QR text or the code written below it
 // ═══════════════════════════════════════════
 const qrCheckIn = async (req, res) => {
   try {
@@ -630,7 +630,7 @@ const qrCheckIn = async (req, res) => {
       return res.status(403).json({ success: false, error: 'QR check-in is not open right now.' });
     }
 
-    // Scan hua text: XFC1|<meetupId>|<token>   ya   sirf token (haath se likha code)
+    // Scanned text: XFC1|<meetupId>|<token>   or just the token (typed code)
     let token = raw;
     if (raw.includes('|')) {
       const [tag, qrMeetupId, t] = raw.split('|');

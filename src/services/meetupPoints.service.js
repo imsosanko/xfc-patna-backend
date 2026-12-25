@@ -14,7 +14,7 @@ const MEETUP_BADGES = [
   { count: 10, code: 'MEETUP_LEGEND', title: 'Meetup Legend', emoji: '🏆' },
 ];
 
-// Member ke monthly score me meetup points add (+) ya minus (-) karo
+// Add (+) or subtract (-) meetup points in the member's monthly score
 const addMeetupScore = async (memberId, delta, when = new Date()) => {
   if (!delta) return;
   const month = formatDateIST(when).substring(0, 7);
@@ -35,7 +35,7 @@ const addMeetupScore = async (memberId, delta, when = new Date()) => {
   await score.save();
 };
 
-// Attendance ke baad naye badges check karo (kabhi error nahi fenkta)
+// Check for new badges after attendance (never throws an error)
 const checkMeetupBadges = async (memberId) => {
   try {
     const count = await MeetupAttendance.countDocuments({

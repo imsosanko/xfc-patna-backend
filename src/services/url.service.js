@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 
 /**
- * URL ko normalize karta hai — duplicate detection ke liye
+ * Normalizes a URL — for duplicate detection
  * - lowercase
  * - protocol remove (https://, http://)
  * - www remove
@@ -12,14 +12,14 @@ const normalizeUrl = (url) => {
   try {
     let normalized = url.trim().toLowerCase();
     
-    // Protocol hatao
+    // Remove the protocol
     normalized = normalized.replace(/^https?:\/\//, '');
     normalized = normalized.replace(/^www\./, '');
     
-    // Trailing slash hatao
+    // Remove the trailing slash
     normalized = normalized.replace(/\/$/, '');
     
-    // Tracking params hatao
+    // Remove tracking params
     const [base, query] = normalized.split('?');
     if (query) {
       const params = new URLSearchParams(query);
@@ -40,8 +40,8 @@ const normalizeUrl = (url) => {
 };
 
 /**
- * URL ka SHA-256 hash banata hai
- * Ye hash database mein unique constraint ke liye use hoga
+ * Creates a SHA-256 hash of the URL
+ * This hash is used for the database unique constraint
  */
 const getUrlHash = (url) => {
   return crypto
@@ -51,7 +51,7 @@ const getUrlHash = (url) => {
 };
 
 /**
- * URL se platform auto-detect karta hai
+ * Auto-detects the platform from the URL
  */
 const detectPlatform = (url) => {
   const lower = url.toLowerCase();
@@ -60,7 +60,7 @@ const detectPlatform = (url) => {
   if (lower.includes('instagram.com')) return 'Instagram';
   if (lower.includes('facebook.com')) return 'Facebook';
   
-  // ✅ NEW: Telegram (Channel, Group, Profile, Message sab handle karega)
+  // ✅ NEW: Telegram (handles Channel, Group, Profile and Message)
   if (lower.includes('t.me') || lower.includes('telegram.me') || lower.includes('telegram.org')) {
     return 'Telegram';
   }
@@ -69,7 +69,7 @@ const detectPlatform = (url) => {
 };
 
 /**
- * URL valid hai ya nahi check karta hai
+ * Checks whether the URL is valid
  */
 const isValidUrl = (url) => {
   try {

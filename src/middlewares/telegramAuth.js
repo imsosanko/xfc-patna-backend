@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
 /**
- * JWT token verify karta hai aur req.user set karta hai
+ * Verifies the JWT token and sets req.user
  * Har protected route pe lagega
  */
 const protect = async (req, res, next) => {
@@ -18,7 +18,7 @@ const protect = async (req, res, next) => {
 
     const token = authHeader.split(' ')[1];
     
-    // Token verify karo
+    // Verify the token
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -29,7 +29,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // User find karo
+    // Find the user
     const user = await User.findById(decoded.id);
     
     if (!user) {
@@ -47,7 +47,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // req.user attach karo
+    // Attach req.user
     req.user = user;
     next();
   } catch (error) {
@@ -61,7 +61,7 @@ const protect = async (req, res, next) => {
 
 /**
  * Admin-only access check
- * protect ke baad lagega
+ * Runs after protect
  */
 const adminOnly = (req, res, next) => {
   if (!req.user) {

@@ -13,7 +13,7 @@ const getFullName = (user) => {
 const getCurrentMonthIST = () =>
   new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).substring(0, 7);
 
-// ✅ Range resolve karo: 'all' | 'month' | 'YYYY-MM'
+// ✅ Resolve range: 'all' | 'month' | 'YYYY-MM'
 const resolveRange = (range) => {
   const currentMonth = getCurrentMonthIST();
   if (range === 'all') return { type: 'all' };
@@ -74,7 +74,7 @@ exports.updateMemberProfile = async (req, res) => {
       return res.status(404).json({ success: false, error: 'Profile not found' });
     }
 
-    // Fields update karo
+    // Update fields
     if (full_name) profile.full_name = full_name.trim();
     if (telegram_username !== undefined) profile.telegram_username = telegram_username.trim();
     if (telegram_url !== undefined) profile.telegram_url = telegram_url.trim(); // ✅ NEW
@@ -86,7 +86,7 @@ exports.updateMemberProfile = async (req, res) => {
 
     await profile.save();
 
-    // User model mein bhi name update karo
+    // Also update the name in the User model
     if (full_name) {
       const nameParts = full_name.trim().split(' ');
       user.first_name = nameParts[0] || '';
@@ -113,7 +113,7 @@ exports.getLeaderboard = async (req, res) => {
     let leaderboard;
 
     if (resolved.type === 'all') {
-      // ⬇️ ALL TIME — saare months aggregate karo
+      // ⬇️ ALL TIME — aggregate all months
       const scores = await MonthlyScore.aggregate([
         {
           $group: {

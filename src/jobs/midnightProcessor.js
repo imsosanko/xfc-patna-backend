@@ -36,7 +36,7 @@ const analyzeByPlatform = (activities) => {
 // ✅ NEW: Calculate valid daily points
 // Rule:
 //   - Same old: 1 post = 1pt, 2 = 2pt, 3+ = 3.33pt
-//   - NEW: Agar saare posts Instagram ke → 0 points
+//   - NEW: If all posts are Instagram → 0 points
 //          (min 1 non-Instagram post required — X ya Facebook)
 // ═══════════════════════════════════════════
 const calculateDailyPoints = (activities) => {
@@ -96,7 +96,7 @@ const processDay = async (dateStr) => {
     console.log(`📅 Month: ${monthStr} | Days in month: ${totalDaysInMonth}`);
 
     // ═══════════════════════════════════════════
-    // STEP 2: Sab approved activities fetch karo
+    // STEP 2: Fetch all approved activities
     // ═══════════════════════════════════════════
     const activities = await Activity.find({
       date: dateStr,
@@ -112,7 +112,7 @@ const processDay = async (dateStr) => {
     }
 
     // ═══════════════════════════════════════════
-    // STEP 3: Member-wise group karo
+    // STEP 3: Group by member
     // ═══════════════════════════════════════════
     const memberMap = new Map();
 
@@ -133,7 +133,7 @@ const processDay = async (dateStr) => {
     console.log(`👥 Active members today: ${memberMap.size}`);
 
     // ═══════════════════════════════════════════
-    // STEP 4: Har member ke liye process karo
+    // STEP 4: Process each member
     // ═══════════════════════════════════════════
     let processedCount = 0;
     let invalidDays = 0;

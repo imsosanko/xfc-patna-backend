@@ -5,7 +5,7 @@ const { getLeaderboard } = require('../controllers/leaderboard.controller');
 
 /**
  * GET /api/leaderboard
- * Leaderboard fetch karo (month/filter ke saath)
+ * Fetch the leaderboard (with month/filter)
  */
 router.get('/', protect, getLeaderboard);
 

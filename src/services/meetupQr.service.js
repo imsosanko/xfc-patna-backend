@@ -2,12 +2,12 @@ const crypto = require('crypto');
 
 // ═══════════════════════════════════════════
 // ROTATING QR TOKEN
-// Token har 30 second me badalta hai, isliye QR ki photo
-// kisi ko bhejne par thodi der baad bekaar ho jaati hai.
+// The token changes every 30 seconds, so a photo of the QR
+// becomes useless shortly after it is shared with someone.
 // ═══════════════════════════════════════════
 const STEP_SECONDS = 30;
 const TOKEN_LENGTH = 10;
-const ACCEPTED_WINDOWS_BACK = 2; // abhi wala + pichhle 2 (~90 sec)
+const ACCEPTED_WINDOWS_BACK = 2; // current + previous 2 (~90 sec)
 
 const secretFor = (meetupId) =>
   `${process.env.JWT_SECRET || 'xfc-qr-fallback'}:qr:${meetupId}`;

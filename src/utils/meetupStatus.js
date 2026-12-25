@@ -1,13 +1,13 @@
 const Meetup = require('../models/Meetup');
 
 // ═══════════════════════════════════════════
-// AUTO STATUS SYNC (time ke hisaab se)
+// AUTO STATUS SYNC (based on time)
 // PUBLISHED -> ONGOING -> COMPLETED
-// DRAFT aur CANCELLED ko ye kabhi nahi chhuta
+// DRAFT and CANCELLED are never touched
 // ═══════════════════════════════════════════
 const syncMeetupStatuses = async () => {
   const now = new Date();
-  // end_time na ho to start ke 3 ghante baad COMPLETED maan lo
+  // if there is no end_time, treat it as COMPLETED 3 hours after the start
   const fallbackCutoff = new Date(now.getTime() - 3 * 60 * 60 * 1000);
 
   // 1) COMPLETED: end time nikal gaya
@@ -22,7 +22,7 @@ const syncMeetupStatuses = async () => {
     { $set: { status: 'COMPLETED' } }
   );
 
-  // 2) ONGOING: start ho gaya aur end nahi hua
+  // 2) ONGOING: started and not ended yet
   await Meetup.updateMany(
     {
       status: 'PUBLISHED',

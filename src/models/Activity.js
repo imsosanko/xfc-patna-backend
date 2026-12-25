@@ -91,7 +91,7 @@ const ActivitySchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
-// ⚠️ CRITICAL: Duplicate protection — ek member same URL dobara nahi de sakta
+// ⚠️ CRITICAL: Duplicate protection — one member cannot submit the same URL twice
 ActivitySchema.index({ member_id: 1, url_hash: 1 }, { unique: true });
 
 module.exports = mongoose.model('Activity', ActivitySchema);

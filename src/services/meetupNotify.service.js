@@ -2,7 +2,7 @@ const Meetup = require('../models/Meetup');
 const MeetupRSVP = require('../models/MeetupRSVP');
 const notificationService = require('./notification.service');
 
-// Registered (INTERESTED) members jinhe Telegram message bhej sakte hain
+// Registered (INTERESTED) members we can send a Telegram message to
 const getRSVPMembers = async (meetupId) => {
   const rsvps = await MeetupRSVP.find({
     meetup_id: meetupId,
@@ -58,8 +58,8 @@ const formatDeadline = (d) =>
     minute: '2-digit',
   });
 
-// X / Instagram link deadline se ~2 ghante pehle, jinhone link nahi diya unhe yaad dilao
-// (ek deadline par ek hi baar; deadline badli to dobara chalega)
+// ~2 hours before the X / Instagram link deadline, remind those who have not submitted a link
+// (once per deadline; runs again if the deadline changes)
 const sendLinksDeadlineReminders = async () => {
   const now = new Date();
   const soon = new Date(now.getTime() + 2 * 60 * 60 * 1000);

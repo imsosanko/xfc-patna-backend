@@ -255,7 +255,7 @@ const searchMembersForLink = async (req, res) => {
       }
     }
 
-    // Add from users (jo profiles me nahi the)
+    // Add from users (those without profiles)
     for (const u of users) {
       if (!memberMap.has(String(u._id))) {
         const profile = await MemberProfile.findOne({ user_id: u._id }).lean();

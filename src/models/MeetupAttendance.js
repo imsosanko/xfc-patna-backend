@@ -26,7 +26,7 @@ const MeetupAttendanceSchema = new mongoose.Schema({
 
   // ═══════════════════════════════════════════
   // CHECK-IN METHOD
-  // SELF_GPS     → Member ne khud GPS se kiya
+  // SELF_GPS     → Member checked in by GPS themselves
   // SELF_QR      → Member ne admin ka QR scan kiya
   // ADMIN_MANUAL → Admin ne manually mark kiya
   // ═══════════════════════════════════════════
@@ -63,7 +63,7 @@ const MeetupAttendanceSchema = new mongoose.Schema({
   // POINTS (50% of meetup.points)
   // ═══════════════════════════════════════════
   points_awarded: { type: Number, default: 0 },
-  // Points monthly score me jud chuke hain? (purane GPS check-in me ye nahi jude the)
+  // Have the points been added to the monthly score? (old GPS check-ins were not added)
   score_credited: { type: Boolean, default: false },
 }, { timestamps: true });
 

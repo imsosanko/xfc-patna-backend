@@ -15,7 +15,7 @@ try {
     console.log('   Size:', stats.size, 'bytes');
     console.log('   Modified:', stats.mtime.toISOString());
     
-    // Actual file me "Name,Role,Xiaomi" hai ya nahi?
+    // Does the actual file contain "Name,Role,Xiaomi" or not?
     const content = fs.readFileSync(controllerPath, 'utf8');
     const hasRoleColumn = content.includes('Name,Role,Xiaomi');
     const hasRoleFilter = content.includes("role === 'ADMIN'");

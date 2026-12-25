@@ -22,7 +22,7 @@ const getLeaderboard = async (req, res) => {
     } else if (filter === 'all') {
       matchStage = {};
     }
-    // 'today' aur 'week' ke liye alag logic chahiye — abhi simple rakhte hain
+    // 'today' and 'week' need separate logic — keeping it simple for now
 
     const scores = await MonthlyScore.aggregate([
       { $match: matchStage },
@@ -83,13 +83,13 @@ const getLeaderboard = async (req, res) => {
       },
     ]);
 
-    // Rank add karo
+    // Add rank
     const leaderboard = scores.map((s, i) => ({ 
       ...s, 
       rank: i + 1 
     }));
 
-    // Logged-in member ka rank find karo
+    // Find the logged-in member's rank
     let myRank = null;
     if (req.user) {
       const myEntry = leaderboard.find(
@@ -98,7 +98,7 @@ const getLeaderboard = async (req, res) => {
       if (myEntry) {
         myRank = myEntry.rank;
       } else {
-        // Agar top 100 mein nahi, toh alag se count karo
+        // If not in the top 100, count separately
         const myScore = await MonthlyScore.findOne({ 
           member_id: req.user._id, 
           month 
